@@ -1,0 +1,7 @@
+= Changelog
+:toc:
+
+== 0.1.0 — 2026-12-16
+
+* Extracted `@devcentr/theme-engine` from `dev-centr/rundock` into its own standalone repository (`dev-centr/theme-engine`).
+* Added TypeScript build output (`dist/`) and contrast/converter/round-trip test suite (`tests/check-themes.mjs`).

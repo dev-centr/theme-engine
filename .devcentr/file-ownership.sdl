@@ -1,0 +1,15 @@
+// Owned configuration files for dev-centr/theme-engine.
+owner "dev-centr/theme-engine" {
+    file "package.json" {
+        scope "sole"
+        role "Package manifest and exports for @devcentr/theme-engine."
+    }
+    file "tsconfig.json" {
+        scope "sole"
+        role "TypeScript typechecking configuration for @devcentr/theme-engine."
+    }
+    file "tsconfig.build.json" {
+        scope "sole"
+        role "TypeScript build configuration emitting ESM and declarations into dist/."
+    }
+}

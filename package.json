@@ -1,0 +1,39 @@
+{
+  "name": "@devcentr/theme-engine",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Theme documents, palette recipes, and converters to CSS, solid-ui, XAML, dui, Android, SwiftUI, and W3C DTCG.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dev-centr/theme-engine.git"
+  },
+  "homepage": "https://github.com/dev-centr/theme-engine#readme",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node tests/check-themes.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "~5.8.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
