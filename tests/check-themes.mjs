@@ -8,6 +8,8 @@ import {
   SOLO_PATTERNS,
   contrastIssues,
   convertTheme,
+  createThemeStore,
+  formatThemeDiscussionBody,
   generateDuo,
   generateSolo,
   parseHsl,
@@ -143,6 +145,87 @@ if (pair.length !== 2 || pair[0].scheme !== "light" || pair[1].scheme !== "dark"
   console.error("a pair file should become two themes");
   failed++;
 }
+
+// Store tests: v1 migration, sequential multi-theme import, overrides, token edits, and discussion body
+const mem = new Map();
+const mockStorage = {
+  getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: (k, v) => mem.set(k, String(v)),
+  removeItem: (k) => mem.delete(k),
+};
+let mediaMatches = false;
+let mediaCb = null;
+const mockMedia = () => ({
+  get matches() {
+    return mediaMatches;
+  },
+  addEventListener: (_t, cb) => {
+    mediaCb = cb;
+  },
+  removeEventListener: () => {
+    mediaCb = null;
+  },
+});
+
+mockStorage.setItem(
+  "test-themes",
+  JSON.stringify({
+    v: 1,
+    activeId: "oled",
+    primary: { dusk: "#2255aa" },
+    custom: [{ id: "legacy", name: "LegacyPair", modes: { light: PRESETS[0].tokens, dark: PRESETS[1].tokens } }],
+  }),
+);
+const store = createThemeStore({
+  storageKey: "test-themes",
+  legacyKey: "test-legacy",
+  storage: mockStorage,
+  matchMedia: mockMedia,
+});
+store.init();
+if (store.lightThemeId() !== "paper" || store.darkThemeId() !== "oled") {
+  console.error("v1 oled migration did not select paper/oled");
+  failed++;
+}
+if (!store.themeEntries().some((e) => e.id === "legacy-light") || !store.themeEntries().some((e) => e.id === "legacy-dark")) {
+  console.error("v1 custom pair migration failed");
+  failed++;
+}
+const imported = store.importThemeText(
+  JSON.stringify({ rundockTheme: 1, name: "ImportedPair", modes: { light: PRESETS[2].tokens, dark: PRESETS[3].tokens } }),
+);
+if (imported.length !== 2 || store.lightThemeId() !== imported[0] || store.darkThemeId() !== imported[1]) {
+  console.error("back-to-back pair import lost state");
+  failed++;
+}
+store.toggleTheme();
+if (store.theme() !== "dark" || !store.isOverridden()) {
+  console.error("toggleTheme did not override to dark");
+  failed++;
+}
+mediaMatches = true;
+mediaCb?.();
+if (store.isOverridden() || store.theme() !== "dark") {
+  console.error("OS media change did not clear manual override");
+  failed++;
+}
+store.setThemeColors("day", ["#112233"]);
+store.setTokenValue("day", "copper", "#993311");
+if (!store.hasInputOverride("day") || !store.hasTokenEdits("day")) {
+  console.error("input override or token edit did not stick");
+  failed++;
+}
+const body = formatThemeDiscussionBody("Agent Rules Manager", store.documentFor("day"));
+if (!body.includes("Agent Rules Manager theme **Day**") || !body.includes('"themeEngine": 1')) {
+  console.error("discussion body formatting failed");
+  failed++;
+}
+store.resetTheme("day");
+if (store.hasInputOverride("day") || store.hasTokenEdits("day")) {
+  console.error("resetTheme did not clear overrides");
+  failed++;
+}
+store.dispose();
 
 if (failed) {
   console.error(`${failed} theme checks failed`);

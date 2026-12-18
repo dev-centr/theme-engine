@@ -1,6 +1,6 @@
 {
   "name": "@devcentr/theme-engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
   "description": "Theme documents, palette recipes, and converters to CSS, solid-ui, XAML, dui, Android, SwiftUI, and W3C DTCG.",
   "license": "MIT",

@@ -7,3 +7,5 @@ export * from "./presets.js";
 export * from "./kits/solid-ui.js";
 export * from "./kits/dui.js";
 export * from "./convert.js";
+export * from "./store.js";
+export * from "./boot.js";

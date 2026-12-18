@@ -1,0 +1,587 @@
+import { fmt, hslToHex, isHslTriplet, parseHex } from "./color.js";
+import {
+  inputCount,
+  inputLabels,
+  parseThemeDocuments,
+  resolveTheme,
+  serializeTheme,
+  uniqueThemeId,
+  withColors,
+  type ThemeDocument,
+} from "./document.js";
+import { DEFAULT_DARK_ID, DEFAULT_LIGHT_ID, PRESETS, presetById, type PresetTheme } from "./presets.js";
+import { recolorPrimary } from "./recipe.js";
+import { cssSourceVars, TOKEN_CSS, TOKEN_KEYS, type ThemeMode, type ThemeTokens } from "./tokens.js";
+
+export const SOURCE_CSS_VARS = Object.values(TOKEN_CSS);
+
+export interface StoredTheme extends ThemeDocument {
+  id: string;
+}
+
+export interface ModeChoice {
+  theme: ThemeMode;
+  system: ThemeMode;
+}
+
+export interface ThemeSettingsState {
+  v: 2;
+  lightId: string;
+  darkId: string;
+  mode: ModeChoice | null;
+  custom: StoredTheme[];
+  /** Replacement input colors for a theme that has a recipe. */
+  inputs: Record<string, string[]>;
+  /** Hand edits of individual tokens, layered on the derived paint. */
+  tokenEdits: Record<string, Partial<ThemeTokens>>;
+  /** Resolved source custom properties for boot scripts. */
+  applied: { light: Record<string, string>; dark: Record<string, string> };
+}
+
+export interface ThemeEntry {
+  id: string;
+  name: string;
+  scheme: ThemeMode;
+  blurb: string;
+  builtin: boolean;
+  inputs: number;
+  labels: string[];
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface MediaQueryLike {
+  readonly matches: boolean;
+  addEventListener?(type: "change", listener: () => void): void;
+  removeEventListener?(type: "change", listener: () => void): void;
+}
+
+export interface ThemeStoreOptions {
+  storageKey: string;
+  legacyKey?: string;
+  /** Default true when `legacyKey` is provided or `v: 1` settings are encountered. */
+  enableV1Migration?: boolean;
+  storage?: StorageLike | null;
+  matchMedia?: (query: string) => MediaQueryLike;
+  documentRoot?: () => HTMLElement | null;
+  onApply?: (mode: ThemeMode, tokens: ThemeTokens) => void;
+}
+
+export interface ThemeStore {
+  getSettings(): ThemeSettingsState;
+  getSystemMode(): ThemeMode;
+  subscribe(listener: (settings: ThemeSettingsState, system: ThemeMode) => void): () => void;
+  init(): void;
+  dispose(): void;
+  theme(): ThemeMode;
+  isOverridden(): boolean;
+  themeEntries(): ThemeEntry[];
+  lightThemeId(): string;
+  darkThemeId(): string;
+  themeTokens(id: string): ThemeTokens | null;
+  themeInputColors(id: string): string[];
+  hasInputOverride(id: string): boolean;
+  hasTokenEdits(id: string): boolean;
+  toggleTheme(): void;
+  selectTheme(id: string): boolean;
+  setThemeColors(id: string, colors: string[]): boolean;
+  setTokenValue(id: string, key: keyof ThemeTokens, value: string): boolean;
+  resetTheme(id: string): void;
+  clearThemeColors(id: string): void;
+  saveCustomTheme(doc: ThemeDocument): string;
+  deleteCustomTheme(id: string): void;
+  importThemeText(text: string): string[];
+  documentFor(id: string): ThemeDocument;
+}
+
+function asMode(value: unknown): ThemeMode | null {
+  return value === "light" || value === "dark" ? value : null;
+}
+
+function hexes(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === "string" && parseHex(item) != null)
+    .map((item) => hslToHex(parseHex(item)!));
+}
+
+function stripId(theme: StoredTheme | PresetTheme): ThemeDocument {
+  const { id: _id, ...doc } = theme;
+  return doc;
+}
+
+function byId(custom: readonly StoredTheme[], id: string): StoredTheme | PresetTheme | null {
+  return presetById(id) ?? custom.find((t) => t.id === id) ?? null;
+}
+
+function sanitizeCustom(value: unknown): StoredTheme[] {
+  if (!Array.isArray(value)) return [];
+  const taken = new Set(PRESETS.map((t) => t.id));
+  const out: StoredTheme[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const doc = parseThemeDocuments(JSON.stringify(rec))[0];
+    if (!doc) continue;
+    let id = typeof rec.id === "string" && rec.id ? rec.id : uniqueThemeId(doc.name, doc.scheme, [...taken]);
+    if (taken.has(id)) id = uniqueThemeId(doc.name, doc.scheme, [...taken]);
+    taken.add(id);
+    out.push({ ...doc, id });
+  }
+  return out;
+}
+
+function sanitizeInputs(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, string[]> = {};
+  for (const [id, colors] of Object.entries(value as Record<string, unknown>)) {
+    const parsed = hexes(colors);
+    if (parsed.length) out[id] = parsed;
+  }
+  return out;
+}
+
+function sanitizeTokenEdits(value: unknown): Record<string, Partial<ThemeTokens>> {
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, Partial<ThemeTokens>> = {};
+  for (const [id, edits] of Object.entries(value as Record<string, unknown>)) {
+    if (!edits || typeof edits !== "object") continue;
+    const partial: Partial<ThemeTokens> = {};
+    for (const [key, raw] of Object.entries(edits as Record<string, unknown>)) {
+      if (!(TOKEN_KEYS as readonly string[]).includes(key) || typeof raw !== "string") continue;
+      if (isHslTriplet(raw)) partial[key as keyof ThemeTokens] = raw.trim();
+    }
+    if (Object.keys(partial).length) out[id] = partial;
+  }
+  return out;
+}
+
+/** Legacy pair files become two fixed themes; a saved accent is baked into tokens. */
+function migratePair(rec: Record<string, unknown>, accent: string | undefined, taken: Set<string>): StoredTheme[] {
+  const modes = rec.modes as Record<string, unknown> | undefined;
+  if (!modes) return [];
+  const docs = parseThemeDocuments(JSON.stringify({ rundockTheme: 1, name: rec.name, modes }));
+  const out: StoredTheme[] = [];
+  for (const doc of docs) {
+    const tokens = accent ? recolorPrimary(doc.tokens, accent, doc.scheme) : doc.tokens;
+    let id = `${typeof rec.id === "string" ? rec.id : "theme"}-${doc.scheme}`;
+    if (taken.has(id)) id = uniqueThemeId(String(rec.name ?? "theme"), doc.scheme, [...taken]);
+    taken.add(id);
+    out.push({
+      ...doc,
+      id,
+      tokens,
+      blurb: typeof rec.blurb === "string" && rec.blurb ? rec.blurb : "Saved on this computer.",
+      recipe: undefined,
+      authoredColors: undefined,
+    });
+  }
+  return out;
+}
+
+function migrateV1(raw: Record<string, unknown>): ThemeSettingsState {
+  const accents: Record<string, string> = {};
+  if (raw.primary && typeof raw.primary === "object") {
+    for (const [id, hex] of Object.entries(raw.primary as Record<string, unknown>)) {
+      if (typeof hex === "string" && parseHex(hex)) accents[id] = hslToHex(parseHex(hex)!);
+    }
+  }
+  const taken = new Set(PRESETS.map((t) => t.id));
+  const custom: StoredTheme[] = [];
+  if (Array.isArray(raw.custom)) {
+    for (const item of raw.custom) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const id = typeof rec.id === "string" ? rec.id : "";
+      custom.push(...migratePair(rec, accents[id], taken));
+    }
+  }
+  const active = typeof raw.activeId === "string" ? raw.activeId : "dusk";
+  let lightId = DEFAULT_LIGHT_ID;
+  let darkId = DEFAULT_DARK_ID;
+  const inputs: Record<string, string[]> = {};
+  if (active === "oled") {
+    lightId = "paper";
+    darkId = "oled";
+  } else if (active !== "dusk" && active !== "") {
+    const light = custom.find((t) => t.id === `${active}-light`);
+    const dark = custom.find((t) => t.id === `${active}-dark`);
+    if (light) lightId = light.id;
+    if (dark) darkId = dark.id;
+  } else if (accents.dusk) {
+    const light = presetById(DEFAULT_LIGHT_ID);
+    const dark = presetById(DEFAULT_DARK_ID);
+    if (light?.recipe) inputs[light.id] = [light.recipe.colors[0], accents.dusk];
+    if (dark?.recipe) inputs[dark.id] = [dark.recipe.colors[0], accents.dusk];
+  }
+  const modeTheme = asMode((raw.mode as ModeChoice | null)?.theme);
+  const modeSystem = asMode((raw.mode as ModeChoice | null)?.system);
+  return {
+    v: 2,
+    lightId,
+    darkId,
+    mode: modeTheme && modeSystem ? { theme: modeTheme, system: modeSystem } : null,
+    custom,
+    inputs,
+    tokenEdits: {},
+    applied: { light: {}, dark: {} },
+  };
+}
+
+function withEdits(tokens: ThemeTokens, edits: Partial<ThemeTokens> | undefined): ThemeTokens {
+  return edits ? { ...tokens, ...edits } : tokens;
+}
+
+function liveColors(theme: StoredTheme | PresetTheme, inputs: Record<string, string[]>): string[] | undefined {
+  const count = inputCount(theme);
+  const over = inputs[theme.id];
+  if (!count || !over || over.length < count) return undefined;
+  return over.slice(0, count);
+}
+
+function paint(s: ThemeSettingsState, id: string): ThemeTokens {
+  const themeDoc = byId(s.custom, id) ?? presetById(id.endsWith("dark") ? DEFAULT_DARK_ID : DEFAULT_LIGHT_ID)!;
+  return withEdits(resolveTheme(themeDoc, liveColors(themeDoc, s.inputs)), s.tokenEdits[id]);
+}
+
+function displayName(name: string, scheme: ThemeMode): string {
+  const trimmed = name.trim().slice(0, 80) || "Custom";
+  const clash = PRESETS.some((t) => t.scheme === scheme && t.name.toLowerCase() === trimmed.toLowerCase());
+  return clash ? `${trimmed} custom`.slice(0, 80) : trimmed;
+}
+
+function toEntry(t: StoredTheme | PresetTheme, builtin: boolean): ThemeEntry {
+  return {
+    id: t.id,
+    name: t.name,
+    scheme: t.scheme,
+    blurb: t.blurb ?? "",
+    builtin,
+    inputs: inputCount(t),
+    labels: inputLabels(t),
+  };
+}
+
+export function applyThemeAppearance(root: HTMLElement | null, mode: ThemeMode, tokens: ThemeTokens): void {
+  if (!root) return;
+  root.classList.add("theme-switching");
+  root.classList.toggle("dark", mode === "dark");
+  root.style.colorScheme = mode;
+  const map = cssSourceVars(tokens);
+  for (const name of SOURCE_CSS_VARS) root.style.setProperty(name, map[name]);
+  // Flush computed styles while transitions are suppressed so all elements switch in one frame.
+  void root.offsetHeight;
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => root.classList.remove("theme-switching"));
+  } else {
+    root.classList.remove("theme-switching");
+  }
+}
+
+export function formatThemeDiscussionBody(appName: string, doc: ThemeDocument): string {
+  const half = doc.scheme === "dark" ? "dark" : "light";
+  return [
+    `${appName} theme **${doc.name}** (${half}).`,
+    "",
+    "The block below is one theme file. It is a single scheme.",
+    `Light and dark are chosen separately. In ${appName}, open Themes and choose Import.`,
+    "",
+    "```json5",
+    serializeTheme(doc),
+    "```",
+    "",
+  ].join("\n");
+}
+
+export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
+  const storage: StorageLike | null =
+    options.storage !== undefined
+      ? options.storage
+      : typeof globalThis.localStorage !== "undefined"
+        ? globalThis.localStorage
+        : null;
+
+  const media: MediaQueryLike | null = options.matchMedia
+    ? options.matchMedia("(prefers-color-scheme: dark)")
+    : typeof globalThis.window !== "undefined" && typeof globalThis.window.matchMedia === "function"
+      ? globalThis.window.matchMedia("(prefers-color-scheme: dark)")
+      : null;
+
+  const rootGetter =
+    options.documentRoot ??
+    (() => (typeof globalThis.document !== "undefined" ? globalThis.document.documentElement : null));
+
+  const systemFromMedia = (): ThemeMode => (media?.matches ? "dark" : "light");
+
+  const readLegacyMode = (): ModeChoice | null => {
+    if (!storage || !options.legacyKey) return null;
+    try {
+      const saved = JSON.parse(storage.getItem(options.legacyKey) ?? "null") as { theme?: unknown; system?: unknown } | null;
+      const mode = asMode(saved?.theme);
+      const sys = asMode(saved?.system);
+      if (mode && sys) return { theme: mode, system: sys };
+    } catch {
+      /* ignore */
+    }
+    return null;
+  };
+
+  const loadInitial = (): ThemeSettingsState => {
+    const blank = (): ThemeSettingsState => ({
+      v: 2,
+      lightId: DEFAULT_LIGHT_ID,
+      darkId: DEFAULT_DARK_ID,
+      mode: readLegacyMode(),
+      custom: [],
+      inputs: {},
+      tokenEdits: {},
+      applied: { light: {}, dark: {} },
+    });
+    if (!storage) return blank();
+    try {
+      const raw = JSON.parse(storage.getItem(options.storageKey) ?? "null") as Record<string, unknown> | null;
+      if (!raw) return blank();
+      if (raw.v === 1 && (options.enableV1Migration ?? true)) return migrateV1(raw);
+      if (raw.v !== 2) return blank();
+      const custom = sanitizeCustom(raw.custom);
+      const known = new Set([...PRESETS.map((t) => t.id), ...custom.map((t) => t.id)]);
+      const rawLight = typeof raw.lightId === "string" && known.has(raw.lightId) ? raw.lightId : DEFAULT_LIGHT_ID;
+      const rawDark = typeof raw.darkId === "string" && known.has(raw.darkId) ? raw.darkId : DEFAULT_DARK_ID;
+      const modeTheme = asMode((raw.mode as ModeChoice | null)?.theme);
+      const modeSystem = asMode((raw.mode as ModeChoice | null)?.system);
+      return {
+        v: 2,
+        lightId: byId(custom, rawLight)?.scheme === "light" ? rawLight : DEFAULT_LIGHT_ID,
+        darkId: byId(custom, rawDark)?.scheme === "dark" ? rawDark : DEFAULT_DARK_ID,
+        mode: modeTheme && modeSystem ? { theme: modeTheme, system: modeSystem } : null,
+        custom,
+        inputs: sanitizeInputs(raw.inputs),
+        tokenEdits: sanitizeTokenEdits(raw.tokenEdits),
+        applied: { light: {}, dark: {} },
+      };
+    } catch {
+      return blank();
+    }
+  };
+
+  // Plain mirrors keep consecutive mutations in the same tick consistent even with batched UI frameworks (Solid 2).
+  let systemNow: ThemeMode = systemFromMedia();
+  let settingsNow: ThemeSettingsState = loadInitial();
+  const listeners = new Set<(settings: ThemeSettingsState, system: ThemeMode) => void>();
+  let started = false;
+
+  const currentMode = (s: ThemeSettingsState = settingsNow, sys: ThemeMode = systemNow): ThemeMode => {
+    if (s.mode && s.mode.system === sys) return s.mode.theme;
+    return sys;
+  };
+
+  const notify = () => {
+    for (const listener of listeners) listener(settingsNow, systemNow);
+  };
+
+  const commit = (next: ThemeSettingsState) => {
+    const lightTheme = byId(next.custom, next.lightId);
+    const darkTheme = byId(next.custom, next.darkId);
+    const lightId = lightTheme?.scheme === "light" ? lightTheme.id : DEFAULT_LIGHT_ID;
+    const darkId = darkTheme?.scheme === "dark" ? darkTheme.id : DEFAULT_DARK_ID;
+    const resolvedInput: ThemeSettingsState = { ...next, lightId, darkId };
+    const stored: ThemeSettingsState = {
+      v: 2,
+      lightId,
+      darkId,
+      mode: next.mode,
+      custom: next.custom,
+      inputs: next.inputs,
+      tokenEdits: next.tokenEdits,
+      applied: {
+        light: cssSourceVars(paint(resolvedInput, lightId)),
+        dark: cssSourceVars(paint(resolvedInput, darkId)),
+      },
+    };
+    if (storage) {
+      storage.setItem(options.storageKey, JSON.stringify(stored));
+      if (options.legacyKey) storage.removeItem(options.legacyKey);
+    }
+    settingsNow = stored;
+    const mode = currentMode(stored, systemNow);
+    const tokens = mode === "dark" ? paint(stored, darkId) : paint(stored, lightId);
+    applyThemeAppearance(rootGetter(), mode, tokens);
+    options.onApply?.(mode, tokens);
+    notify();
+  };
+
+  const onMediaChange = () => {
+    systemNow = systemFromMedia();
+    commit({ ...settingsNow, mode: null });
+  };
+
+  return {
+    getSettings: () => settingsNow,
+    getSystemMode: () => systemNow,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    init() {
+      commit(settingsNow);
+      if (started) return;
+      started = true;
+      media?.addEventListener?.("change", onMediaChange);
+    },
+    dispose() {
+      if (!started) return;
+      started = false;
+      media?.removeEventListener?.("change", onMediaChange);
+    },
+    theme: () => currentMode(settingsNow, systemNow),
+    isOverridden: () => settingsNow.mode !== null && settingsNow.mode.system === systemNow,
+    themeEntries: () => [
+      ...PRESETS.map((t) => toEntry(t, true)),
+      ...settingsNow.custom.map((t) => toEntry(t, false)),
+    ],
+    lightThemeId: () => settingsNow.lightId,
+    darkThemeId: () => settingsNow.darkId,
+    themeTokens(id) {
+      const s = settingsNow;
+      const doc = byId(s.custom, id);
+      if (!doc) return null;
+      return withEdits(resolveTheme(doc, liveColors(doc, s.inputs)), s.tokenEdits[id]);
+    },
+    themeInputColors(id) {
+      const s = settingsNow;
+      const doc = byId(s.custom, id);
+      if (!doc || !doc.recipe) return [];
+      return liveColors(doc, s.inputs) ?? doc.recipe.colors;
+    },
+    hasInputOverride: (id) => Boolean(settingsNow.inputs[id]),
+    hasTokenEdits: (id) => Boolean(settingsNow.tokenEdits[id] && Object.keys(settingsNow.tokenEdits[id]).length),
+    toggleTheme() {
+      const s = settingsNow;
+      const sys = systemNow;
+      const next: ThemeMode = currentMode(s, sys) === "dark" ? "light" : "dark";
+      commit({ ...s, mode: next === sys ? null : { theme: next, system: sys } });
+    },
+    selectTheme(id) {
+      const s = settingsNow;
+      const doc = byId(s.custom, id);
+      if (!doc) return false;
+      if (doc.scheme === "light") commit({ ...s, lightId: id });
+      else commit({ ...s, darkId: id });
+      return true;
+    },
+    setThemeColors(id, colors) {
+      const s = settingsNow;
+      const doc = byId(s.custom, id);
+      if (!doc || !doc.recipe) return false;
+      const need = inputCount(doc);
+      const parsed = colors.slice(0, need).map((c) => parseHex(c));
+      if (parsed.length < need || parsed.some((c) => !c)) return false;
+      const hexesNext = parsed.map((c) => hslToHex(c!));
+      const authored = (doc.authoredColors ?? doc.recipe.colors).map((c) => c.toLowerCase());
+      const matches = hexesNext.every((c, idx) => c.toLowerCase() === authored[idx]);
+      const inputs = { ...s.inputs };
+      const tokenEdits = { ...s.tokenEdits };
+      delete tokenEdits[id];
+      if (matches) delete inputs[id];
+      else inputs[id] = hexesNext;
+      commit({ ...s, inputs, tokenEdits });
+      return true;
+    },
+    setTokenValue(id, key, value) {
+      const s = settingsNow;
+      const doc = byId(s.custom, id);
+      if (!doc) return false;
+      const parsed = parseHex(value);
+      const triplet = parsed ? fmt(parsed) : isHslTriplet(value) ? value.trim() : null;
+      if (!triplet) return false;
+      const base = resolveTheme(doc, liveColors(doc, s.inputs));
+      const edits = { ...(s.tokenEdits[id] ?? {}) };
+      if (base[key] === triplet) delete edits[key];
+      else edits[key] = triplet;
+      const tokenEdits = { ...s.tokenEdits };
+      if (Object.keys(edits).length) tokenEdits[id] = edits;
+      else delete tokenEdits[id];
+      commit({ ...s, tokenEdits });
+      return true;
+    },
+    resetTheme(id) {
+      const s = settingsNow;
+      const inputs = { ...s.inputs };
+      const tokenEdits = { ...s.tokenEdits };
+      delete inputs[id];
+      delete tokenEdits[id];
+      commit({ ...s, inputs, tokenEdits });
+    },
+    clearThemeColors(id) {
+      const s = settingsNow;
+      const inputs = { ...s.inputs };
+      const tokenEdits = { ...s.tokenEdits };
+      delete inputs[id];
+      delete tokenEdits[id];
+      commit({ ...s, inputs, tokenEdits });
+    },
+    saveCustomTheme(doc) {
+      const s = settingsNow;
+      const name = displayName(doc.name, doc.scheme);
+      const existing = s.custom.find((t) => t.scheme === doc.scheme && t.name.toLowerCase() === name.toLowerCase());
+      const taken = [...PRESETS.map((t) => t.id), ...s.custom.map((t) => t.id)];
+      const id = existing?.id ?? uniqueThemeId(name, doc.scheme, taken);
+      const stored: StoredTheme = { ...doc, id, name, blurb: doc.blurb || "Saved on this computer." };
+      const custom = existing ? s.custom.map((t) => (t.id === id ? stored : t)) : [...s.custom, stored];
+      const inputs = { ...s.inputs };
+      const tokenEdits = { ...s.tokenEdits };
+      delete inputs[id];
+      delete tokenEdits[id];
+      commit({
+        ...s,
+        custom,
+        inputs,
+        tokenEdits,
+        lightId: doc.scheme === "light" ? id : s.lightId,
+        darkId: doc.scheme === "dark" ? id : s.darkId,
+      });
+      return id;
+    },
+    deleteCustomTheme(id) {
+      const s = settingsNow;
+      if (!s.custom.some((t) => t.id === id)) return;
+      const inputs = { ...s.inputs };
+      const tokenEdits = { ...s.tokenEdits };
+      delete inputs[id];
+      delete tokenEdits[id];
+      commit({
+        ...s,
+        custom: s.custom.filter((t) => t.id !== id),
+        inputs,
+        tokenEdits,
+        lightId: s.lightId === id ? DEFAULT_LIGHT_ID : s.lightId,
+        darkId: s.darkId === id ? DEFAULT_DARK_ID : s.darkId,
+      });
+    },
+    importThemeText(text) {
+      const docs = parseThemeDocuments(text);
+      if (!docs.length) throw new Error("That file is not a theme.");
+      return docs.map((doc) => this.saveCustomTheme(doc));
+    },
+    documentFor(id) {
+      const s = settingsNow;
+      const doc = byId(s.custom, id);
+      if (!doc) throw new Error("That theme is not on this computer.");
+      const colors = liveColors(doc, s.inputs);
+      let out = stripId(doc);
+      if (doc.recipe && colors) {
+        const authored = (doc.authoredColors ?? doc.recipe.colors).map((c) => c.toLowerCase());
+        if (colors.some((c, idx) => c.toLowerCase() !== authored[idx])) out = withColors(out, colors);
+      }
+      const edits = s.tokenEdits[id];
+      if (edits) out = { ...out, tokens: { ...out.tokens, ...edits } };
+      return out;
+    },
+  };
+}
