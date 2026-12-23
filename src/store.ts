@@ -63,6 +63,10 @@ export interface MediaQueryLike {
 export interface ThemeStoreOptions {
   storageKey: string;
   legacyKey?: string;
+  /** Default light preset id used when no theme is saved or a custom theme is deleted. */
+  defaultLightId?: string;
+  /** Default dark preset id used when no theme is saved or a custom theme is deleted. */
+  defaultDarkId?: string;
   /** Default true when `legacyKey` is provided or `v: 1` settings are encountered. */
   enableV1Migration?: boolean;
   storage?: StorageLike | null;
@@ -243,8 +247,13 @@ function liveColors(theme: StoredTheme | PresetTheme, inputs: Record<string, str
   return over.slice(0, count);
 }
 
-function paint(s: ThemeSettingsState, id: string): ThemeTokens {
-  const themeDoc = byId(s.custom, id) ?? presetById(id.endsWith("dark") ? DEFAULT_DARK_ID : DEFAULT_LIGHT_ID)!;
+function paint(
+  s: ThemeSettingsState,
+  id: string,
+  fallbackLightId: string = DEFAULT_LIGHT_ID,
+  fallbackDarkId: string = DEFAULT_DARK_ID,
+): ThemeTokens {
+  const themeDoc = byId(s.custom, id) ?? presetById(id.endsWith("dark") ? fallbackDarkId : fallbackLightId)!;
   return withEdits(resolveTheme(themeDoc, liveColors(themeDoc, s.inputs)), s.tokenEdits[id]);
 }
 
@@ -298,6 +307,15 @@ export function formatThemeDiscussionBody(appName: string, doc: ThemeDocument): 
 }
 
 export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
+  const fallbackLightId =
+    options.defaultLightId && presetById(options.defaultLightId)?.scheme === "light"
+      ? options.defaultLightId
+      : DEFAULT_LIGHT_ID;
+  const fallbackDarkId =
+    options.defaultDarkId && presetById(options.defaultDarkId)?.scheme === "dark"
+      ? options.defaultDarkId
+      : DEFAULT_DARK_ID;
+
   const storage: StorageLike | null =
     options.storage !== undefined
       ? options.storage
@@ -333,8 +351,8 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
   const loadInitial = (): ThemeSettingsState => {
     const blank = (): ThemeSettingsState => ({
       v: 2,
-      lightId: DEFAULT_LIGHT_ID,
-      darkId: DEFAULT_DARK_ID,
+      lightId: fallbackLightId,
+      darkId: fallbackDarkId,
       mode: readLegacyMode(),
       custom: [],
       inputs: {},
@@ -349,14 +367,14 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       if (raw.v !== 2) return blank();
       const custom = sanitizeCustom(raw.custom);
       const known = new Set([...PRESETS.map((t) => t.id), ...custom.map((t) => t.id)]);
-      const rawLight = typeof raw.lightId === "string" && known.has(raw.lightId) ? raw.lightId : DEFAULT_LIGHT_ID;
-      const rawDark = typeof raw.darkId === "string" && known.has(raw.darkId) ? raw.darkId : DEFAULT_DARK_ID;
+      const rawLight = typeof raw.lightId === "string" && known.has(raw.lightId) ? raw.lightId : fallbackLightId;
+      const rawDark = typeof raw.darkId === "string" && known.has(raw.darkId) ? raw.darkId : fallbackDarkId;
       const modeTheme = asMode((raw.mode as ModeChoice | null)?.theme);
       const modeSystem = asMode((raw.mode as ModeChoice | null)?.system);
       return {
         v: 2,
-        lightId: byId(custom, rawLight)?.scheme === "light" ? rawLight : DEFAULT_LIGHT_ID,
-        darkId: byId(custom, rawDark)?.scheme === "dark" ? rawDark : DEFAULT_DARK_ID,
+        lightId: byId(custom, rawLight)?.scheme === "light" ? rawLight : fallbackLightId,
+        darkId: byId(custom, rawDark)?.scheme === "dark" ? rawDark : fallbackDarkId,
         mode: modeTheme && modeSystem ? { theme: modeTheme, system: modeSystem } : null,
         custom,
         inputs: sanitizeInputs(raw.inputs),
@@ -386,8 +404,8 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
   const commit = (next: ThemeSettingsState) => {
     const lightTheme = byId(next.custom, next.lightId);
     const darkTheme = byId(next.custom, next.darkId);
-    const lightId = lightTheme?.scheme === "light" ? lightTheme.id : DEFAULT_LIGHT_ID;
-    const darkId = darkTheme?.scheme === "dark" ? darkTheme.id : DEFAULT_DARK_ID;
+    const lightId = lightTheme?.scheme === "light" ? lightTheme.id : fallbackLightId;
+    const darkId = darkTheme?.scheme === "dark" ? darkTheme.id : fallbackDarkId;
     const resolvedInput: ThemeSettingsState = { ...next, lightId, darkId };
     const stored: ThemeSettingsState = {
       v: 2,
@@ -398,8 +416,8 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       inputs: next.inputs,
       tokenEdits: next.tokenEdits,
       applied: {
-        light: cssSourceVars(paint(resolvedInput, lightId)),
-        dark: cssSourceVars(paint(resolvedInput, darkId)),
+        light: cssSourceVars(paint(resolvedInput, lightId, fallbackLightId, fallbackDarkId)),
+        dark: cssSourceVars(paint(resolvedInput, darkId, fallbackLightId, fallbackDarkId)),
       },
     };
     if (storage) {
@@ -408,7 +426,10 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
     }
     settingsNow = stored;
     const mode = currentMode(stored, systemNow);
-    const tokens = mode === "dark" ? paint(stored, darkId) : paint(stored, lightId);
+    const tokens =
+      mode === "dark"
+        ? paint(stored, darkId, fallbackLightId, fallbackDarkId)
+        : paint(stored, lightId, fallbackLightId, fallbackDarkId);
     applyThemeAppearance(rootGetter(), mode, tokens);
     options.onApply?.(mode, tokens);
     notify();
@@ -560,8 +581,8 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
         custom: s.custom.filter((t) => t.id !== id),
         inputs,
         tokenEdits,
-        lightId: s.lightId === id ? DEFAULT_LIGHT_ID : s.lightId,
-        darkId: s.darkId === id ? DEFAULT_DARK_ID : s.darkId,
+        lightId: s.lightId === id ? fallbackLightId : s.lightId,
+        darkId: s.darkId === id ? fallbackDarkId : s.darkId,
       });
     },
     importThemeText(text) {

@@ -227,6 +227,53 @@ if (store.hasInputOverride("day") || store.hasTokenEdits("day")) {
 }
 store.dispose();
 
+// Neutral defaultLightId / defaultDarkId override test
+const neutralMem = new Map();
+const neutralStorage = {
+  getItem: (k) => (neutralMem.has(k) ? neutralMem.get(k) : null),
+  setItem: (k, v) => neutralMem.set(k, String(v)),
+  removeItem: (k) => neutralMem.delete(k),
+};
+const neutralStore = createThemeStore({
+  storageKey: "test-neutral-themes",
+  defaultLightId: "day",
+  defaultDarkId: "dusk",
+  storage: neutralStorage,
+  matchMedia: mockMedia,
+});
+neutralStore.init();
+if (neutralStore.lightThemeId() !== "day" || neutralStore.darkThemeId() !== "dusk") {
+  console.error("defaultLightId/defaultDarkId did not initialize to day/dusk");
+  failed++;
+}
+const customLightId = neutralStore.saveCustomTheme({
+  themeEngine: 1,
+  name: "Temp Light",
+  scheme: "light",
+  tokens: PRESETS.find((t) => t.id === "paper").tokens,
+});
+if (neutralStore.lightThemeId() !== customLightId) {
+  console.error("saveCustomTheme did not select custom light theme");
+  failed++;
+}
+neutralStore.deleteCustomTheme(customLightId);
+if (neutralStore.lightThemeId() !== "day") {
+  console.error("deleteCustomTheme did not restore defaultLightId (day)");
+  failed++;
+}
+const customDarkId = neutralStore.saveCustomTheme({
+  themeEngine: 1,
+  name: "Temp Dark",
+  scheme: "dark",
+  tokens: PRESETS.find((t) => t.id === "oled").tokens,
+});
+neutralStore.deleteCustomTheme(customDarkId);
+if (neutralStore.darkThemeId() !== "dusk") {
+  console.error("deleteCustomTheme did not restore defaultDarkId (dusk)");
+  failed++;
+}
+neutralStore.dispose();
+
 if (failed) {
   console.error(`${failed} theme checks failed`);
   process.exit(1);

@@ -46,6 +46,10 @@ export interface MediaQueryLike {
 export interface ThemeStoreOptions {
     storageKey: string;
     legacyKey?: string;
+    /** Default light preset id used when no theme is saved or a custom theme is deleted. */
+    defaultLightId?: string;
+    /** Default dark preset id used when no theme is saved or a custom theme is deleted. */
+    defaultDarkId?: string;
     /** Default true when `legacyKey` is provided or `v: 1` settings are encountered. */
     enableV1Migration?: boolean;
     storage?: StorageLike | null;
