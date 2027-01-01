@@ -1,5 +1,6 @@
 export * from "./color.js";
 export * from "./tokens.js";
+export * from "./fonts.js";
 export * from "./recipe.js";
 export * from "./document.js";
 export * from "./components.js";

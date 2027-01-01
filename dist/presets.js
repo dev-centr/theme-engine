@@ -352,7 +352,7 @@ const PASTELS_DARK = {
 function hexOf(triplet) {
     return hslToHex(parseHsl(triplet));
 }
-function tuned(id, name, scheme, blurb, tokens, pattern, colors, labels) {
+function tuned(id, name, scheme, blurb, tokens, pattern, colors, labels, fonts) {
     return {
         id,
         themeEngine: 1,
@@ -362,6 +362,7 @@ function tuned(id, name, scheme, blurb, tokens, pattern, colors, labels) {
         tokens,
         recipe: { pattern, colors, labels },
         authoredColors: colors,
+        fonts,
     };
 }
 function leather(id, scheme, blurb, tokens) {
@@ -386,7 +387,11 @@ export const PRESETS = [
     tuned("dusk", "Dusk", "dark", "Cool charcoal dark theme with a subtle customizable tint.", DUSK, "tint", [hexOf(DUSK.surface0)], ["Tint"]),
     tuned("pastels-light", "Pastels", "light", "Soft lilac, mint, and blush palette on a light background.", PASTELS_LIGHT, "pastel-trio", [hexOf(PASTELS_LIGHT.surface0), hexOf(PASTELS_LIGHT.toolbar2), hexOf(PASTELS_LIGHT.toolbar3)], ["Lilac", "Mint", "Blush"]),
     tuned("pastels-dark", "Pastels", "dark", "Soft lilac, mint, and blush palette on a dark background.", PASTELS_DARK, "pastel-trio", [hexOf(PASTELS_DARK.surface0), hexOf(PASTELS_DARK.toolbar2), hexOf(PASTELS_DARK.toolbar3)], ["Lilac", "Mint", "Blush"]),
-    tuned("rules-manager", "Rules Manager", "dark", "Slate navy ground with teal buttons, from the original Rules Manager window.", RULES_MANAGER, "ground-accent", [hexOf(RULES_MANAGER.surface0), "#14b8a6"], ["Ground", "Accent"]),
+    tuned("rules-manager", "Rules Manager", "dark", "Slate navy ground with teal buttons, from the original Rules Manager window.", RULES_MANAGER, "ground-accent", [hexOf(RULES_MANAGER.surface0), "#14b8a6"], ["Ground", "Accent"], {
+        "font-sans": "system-ui, sans-serif",
+        "font-display": "system-ui, sans-serif",
+        "font-mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    }),
 ];
 export function presetById(id) {
     return PRESETS.find((theme) => theme.id === id);

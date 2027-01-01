@@ -4,6 +4,7 @@ import { resolveTheme } from "./document.js";
 import { partToken } from "./components.js";
 import { DUI_FIELDS, duiToken } from "./kits/dui.js";
 import { SOLID_UI_ALIASES } from "./kits/solid-ui.js";
+import { fontCssVars } from "./fonts.js";
 import { TOKEN_CSS, TOKEN_KEYS, cssSourceVars } from "./tokens.js";
 
 export type ConvertTarget = "css" | "scss" | "solid-ui" | "xaml" | "dui" | "android" | "swift" | "dtcg";
@@ -48,6 +49,9 @@ export function toCss(doc: ThemeDocument, colors?: string[]): string {
   const selector = doc.scheme === "dark" ? ".dark" : ":root";
   const lines = [`${selector} {`];
   for (const [name, value] of Object.entries(cssSourceVars(tokens))) lines.push(`  ${name}: ${value};`);
+  if (doc.fonts && Object.keys(doc.fonts).length) {
+    for (const [name, value] of Object.entries(fontCssVars(doc.fonts))) lines.push(`  ${name}: ${value};`);
+  }
   lines.push("}", "");
   return lines.join("\n");
 }

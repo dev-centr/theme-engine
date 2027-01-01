@@ -3,6 +3,13 @@
 
 == 2027-01-01
 
+=== Theme class fonts
+
+* A theme can map `font-sans`, `font-display`, and `font-mono` to font-family stacks.
+* Light and dark themes keep separate class maps. The active scheme applies that theme's fonts.
+* Apps register faces so a font used by one theme can be chosen on another theme.
+* The Rules Manager preset uses the original window's system UI and system mono stacks.
+
 === Rules Manager theme
 
 * Added the dark slate-and-teal palette from the original Rules Manager window as the `rules-manager` preset.

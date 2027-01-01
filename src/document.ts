@@ -11,6 +11,7 @@ import {
   type SoloPattern,
   type ThemePattern,
 } from "./recipe.js";
+import { sanitizeFontMap, type ThemeFontMap } from "./fonts.js";
 import { TOKEN_KEYS, type ThemeMode, type ThemeTokens } from "./tokens.js";
 
 /** A theme file is one scheme. Light and dark are chosen separately. */
@@ -36,6 +37,12 @@ export interface ThemeDocument {
    */
   authoredColors?: string[];
   tokens: ThemeTokens;
+  /**
+   * Class-to-font map for this theme. Keys are the CSS classes the apps
+   * already use (`font-sans`, `font-display`, `font-mono`). Values are
+   * `font-family` stacks. Light and dark themes keep separate maps.
+   */
+  fonts?: ThemeFontMap;
 }
 
 export function isSoloPattern(pattern: string): pattern is SoloPattern {
@@ -164,6 +171,7 @@ export function parseThemeDocuments(text: string): ThemeDocument[] {
     const authored = Array.isArray(value.authoredColors)
       ? value.authoredColors.filter((item): item is string => typeof item === "string")
       : undefined;
+    const fonts = sanitizeFontMap(value.fonts);
     return [{
       themeEngine: 1,
       name,
@@ -172,6 +180,7 @@ export function parseThemeDocuments(text: string): ThemeDocument[] {
       recipe,
       authoredColors: authored?.map((color) => color.toLowerCase()),
       tokens,
+      fonts: Object.keys(fonts).length ? fonts : undefined,
     }];
   }
   if (value.rundockTheme === 1 && isRecord(value.modes)) {
@@ -199,6 +208,7 @@ export function serializeTheme(doc: ThemeDocument): string {
   if (doc.blurb) body.blurb = doc.blurb;
   if (doc.recipe) body.recipe = doc.recipe;
   if (doc.authoredColors) body.authoredColors = doc.authoredColors;
+  if (doc.fonts && Object.keys(doc.fonts).length) body.fonts = doc.fonts;
   body.tokens = doc.tokens;
   return [
     "// theme-engine theme. One scheme. JSON plus comments and trailing commas.",

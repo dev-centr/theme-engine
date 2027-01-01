@@ -1,4 +1,5 @@
 import { type DuoPattern, type SoloPattern, type ThemePattern } from "./recipe.js";
+import { type ThemeFontMap } from "./fonts.js";
 import { type ThemeMode, type ThemeTokens } from "./tokens.js";
 /** A theme file is one scheme. Light and dark are chosen separately. */
 export interface ThemeDocument {
@@ -23,6 +24,12 @@ export interface ThemeDocument {
      */
     authoredColors?: string[];
     tokens: ThemeTokens;
+    /**
+     * Class-to-font map for this theme. Keys are the CSS classes the apps
+     * already use (`font-sans`, `font-display`, `font-mono`). Values are
+     * `font-family` stacks. Light and dark themes keep separate maps.
+     */
+    fonts?: ThemeFontMap;
 }
 export declare function isSoloPattern(pattern: string): pattern is SoloPattern;
 export declare function isDuoPattern(pattern: string): pattern is DuoPattern;

@@ -1,5 +1,6 @@
 import { parseHex } from "./color.js";
 import { DUO_PATTERNS, SOLO_PATTERNS, applyPastelTrio, applyTint, paintScheme, patternSlots, recolorPrimary, } from "./recipe.js";
+import { sanitizeFontMap } from "./fonts.js";
 import { TOKEN_KEYS } from "./tokens.js";
 export function isSoloPattern(pattern) {
     return SOLO_PATTERNS.some((item) => item.id === pattern);
@@ -139,6 +140,7 @@ export function parseThemeDocuments(text) {
         const authored = Array.isArray(value.authoredColors)
             ? value.authoredColors.filter((item) => typeof item === "string")
             : undefined;
+        const fonts = sanitizeFontMap(value.fonts);
         return [{
                 themeEngine: 1,
                 name,
@@ -147,6 +149,7 @@ export function parseThemeDocuments(text) {
                 recipe,
                 authoredColors: authored?.map((color) => color.toLowerCase()),
                 tokens,
+                fonts: Object.keys(fonts).length ? fonts : undefined,
             }];
     }
     if (value.rundockTheme === 1 && isRecord(value.modes)) {
@@ -176,6 +179,8 @@ export function serializeTheme(doc) {
         body.recipe = doc.recipe;
     if (doc.authoredColors)
         body.authoredColors = doc.authoredColors;
+    if (doc.fonts && Object.keys(doc.fonts).length)
+        body.fonts = doc.fonts;
     body.tokens = doc.tokens;
     return [
         "// theme-engine theme. One scheme. JSON plus comments and trailing commas.",

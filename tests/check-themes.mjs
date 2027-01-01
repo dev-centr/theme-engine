@@ -18,6 +18,8 @@ import {
   resolveTheme,
   serializeComponentSpecs,
   serializeTheme,
+  cleanFontFamily,
+  fontCssVars,
 } from "../dist/index.js";
 
 let failed = 0;
@@ -49,6 +51,10 @@ for (const theme of PRESETS) {
   const parsed = parseThemeDocuments(serializeTheme(theme))[0];
   if (!parsed || parsed.name !== theme.name || parsed.scheme !== theme.scheme || parsed.tokens.copper !== theme.tokens.copper) {
     console.error(`round-trip failed for ${theme.id}`);
+    failed++;
+  }
+  if (theme.fonts && JSON.stringify(parsed?.fonts ?? {}) !== JSON.stringify(theme.fonts)) {
+    console.error(`font map round-trip failed for ${theme.id}`);
     failed++;
   }
   if (theme.id === "dusk" || theme.id === "day") {
@@ -273,6 +279,106 @@ if (neutralStore.darkThemeId() !== "dusk") {
   failed++;
 }
 neutralStore.dispose();
+
+if (cleanFontFamily("Inter, sans-serif") !== "Inter, sans-serif") {
+  console.error("cleanFontFamily rejected a normal stack");
+  failed++;
+}
+if (cleanFontFamily("Inter; } body { background: red") != null) {
+  console.error("cleanFontFamily allowed a CSS injection");
+  failed++;
+}
+
+const rules = PRESETS.find((theme) => theme.id === "rules-manager");
+if (rules?.fonts?.["font-sans"] !== "system-ui, sans-serif" || rules?.fonts?.["font-mono"] == null) {
+  console.error("rules-manager is missing its class font map");
+  failed++;
+}
+if (!convertTheme(rules, "css").includes("--font-sans: system-ui, sans-serif")) {
+  console.error("css converter omitted the rules-manager font classes");
+  failed++;
+}
+
+const fontMem = new Map();
+const fontStorage = {
+  getItem: (k) => (fontMem.has(k) ? fontMem.get(k) : null),
+  setItem: (k, v) => fontMem.set(k, String(v)),
+  removeItem: (k) => fontMem.delete(k),
+};
+const appFonts = {
+  "font-sans": '"Inter Variable", sans-serif',
+  "font-display": '"Inter Variable", sans-serif',
+  "font-mono": '"JetBrains Mono Variable", monospace',
+};
+const fontStore = createThemeStore({
+  storageKey: "test-font-themes",
+  defaultLightId: "day",
+  defaultDarkId: "rules-manager",
+  defaultFonts: appFonts,
+  fonts: [
+    { id: "inter", name: "Inter", family: '"Inter Variable", sans-serif', roles: ["sans", "display"] },
+    { id: "jetbrains", name: "JetBrains Mono", family: '"JetBrains Mono Variable", monospace', roles: ["mono"] },
+  ],
+  storage: fontStorage,
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
+fontStore.init();
+if (fontStore.themeFonts("day")?.["font-sans"] !== appFonts["font-sans"]) {
+  console.error("a theme without fonts did not inherit the app stacks");
+  failed++;
+}
+if (fontStore.themeFonts("rules-manager")?.["font-sans"] !== "system-ui, sans-serif") {
+  console.error("rules-manager did not keep its authored body font");
+  failed++;
+}
+if (fontStore.getSettings().applied.light["--font-sans"] !== appFonts["font-sans"]) {
+  console.error("light scheme did not apply the light theme fonts");
+  failed++;
+}
+if (fontStore.getSettings().applied.dark["--font-sans"] !== "system-ui, sans-serif") {
+  console.error("dark scheme did not apply the dark theme fonts");
+  failed++;
+}
+if (!fontStore.setThemeFont("day", "font-sans", "Georgia, serif")) {
+  console.error("setThemeFont rejected a valid class font");
+  failed++;
+}
+if (!fontStore.hasFontEdits("day") || fontStore.themeFonts("day")?.["font-sans"] !== "Georgia, serif") {
+  console.error("class font edit did not stick on the light theme");
+  failed++;
+}
+if (fontStore.themeFonts("rules-manager")?.["font-sans"] !== "system-ui, sans-serif") {
+  console.error("editing the light theme fonts changed the dark theme");
+  failed++;
+}
+if (fontStore.getSettings().applied.light["--font-sans"] !== "Georgia, serif") {
+  console.error("active light scheme did not pick up the class font edit");
+  failed++;
+}
+if (fontStore.setThemeFont("day", "font-sans", "Georgia; color: red")) {
+  console.error("setThemeFont accepted a CSS injection");
+  failed++;
+}
+const registered = fontStore.registeredFonts().map((face) => face.id);
+if (!registered.includes("inter") || !registered.includes("system-ui")) {
+  console.error("registered fonts missed the app or built-in faces");
+  failed++;
+}
+const exported = fontStore.documentFor("day");
+if (exported.fonts?.["font-sans"] !== "Georgia, serif") {
+  console.error("documentFor did not bake the class font edit");
+  failed++;
+}
+fontStore.resetTheme("day");
+if (fontStore.hasFontEdits("day") || fontStore.themeFonts("day")?.["font-sans"] !== appFonts["font-sans"]) {
+  console.error("resetTheme did not restore the class font map");
+  failed++;
+}
+if (fontCssVars({ "font-display": "Georgia, serif" })["--font-display"] !== "Georgia, serif") {
+  console.error("fontCssVars did not map the display class");
+  failed++;
+}
+fontStore.dispose();
 
 if (failed) {
   console.error(`${failed} theme checks failed`);

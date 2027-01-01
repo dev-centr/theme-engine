@@ -1,5 +1,6 @@
 import { hslToHex, parseHsl } from "./color.js";
 import type { ThemeDocument } from "./document.js";
+import type { ThemeFontMap } from "./fonts.js";
 import type { ThemePattern } from "./recipe.js";
 import type { ThemeTokens } from "./tokens.js";
 
@@ -375,6 +376,7 @@ function tuned(
   pattern: ThemePattern,
   colors: string[],
   labels: string[],
+  fonts?: ThemeFontMap,
 ): ThemeDocument & { id: string } {
   return {
     id,
@@ -385,6 +387,7 @@ function tuned(
     tokens,
     recipe: { pattern, colors, labels },
     authoredColors: colors,
+    fonts,
   };
 }
 
@@ -442,6 +445,11 @@ export const PRESETS: PresetTheme[] = [
     "ground-accent",
     [hexOf(RULES_MANAGER.surface0), "#14b8a6"],
     ["Ground", "Accent"],
+    {
+      "font-sans": "system-ui, sans-serif",
+      "font-display": "system-ui, sans-serif",
+      "font-mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    },
   ),
 ];
 

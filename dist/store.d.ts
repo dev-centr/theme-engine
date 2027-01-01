@@ -1,4 +1,5 @@
 import { type ThemeDocument } from "./document.js";
+import { type FontFace, type ThemeFontMap } from "./fonts.js";
 import { type ThemeMode, type ThemeTokens } from "./tokens.js";
 export declare const SOURCE_CSS_VARS: string[];
 export interface StoredTheme extends ThemeDocument {
@@ -18,6 +19,8 @@ export interface ThemeSettingsState {
     inputs: Record<string, string[]>;
     /** Hand edits of individual tokens, layered on the derived paint. */
     tokenEdits: Record<string, Partial<ThemeTokens>>;
+    /** Per-theme class-to-font overrides. Light and dark themes keep separate maps. */
+    fontEdits: Record<string, ThemeFontMap>;
     /** Resolved source custom properties for boot scripts. */
     applied: {
         light: Record<string, string>;
@@ -56,6 +59,10 @@ export interface ThemeStoreOptions {
     matchMedia?: (query: string) => MediaQueryLike;
     documentRoot?: () => HTMLElement | null;
     onApply?: (mode: ThemeMode, tokens: ThemeTokens) => void;
+    /** App stacks used when a theme does not name a class font. */
+    defaultFonts?: ThemeFontMap;
+    /** Extra faces the app ships, such as a bundled Inter or JetBrains Mono. */
+    fonts?: FontFace[];
 }
 export interface ThemeStore {
     getSettings(): ThemeSettingsState;
@@ -72,6 +79,10 @@ export interface ThemeStore {
     themeInputColors(id: string): string[];
     hasInputOverride(id: string): boolean;
     hasTokenEdits(id: string): boolean;
+    themeFonts(id: string): Required<ThemeFontMap> | null;
+    registeredFonts(): FontFace[];
+    hasFontEdits(id: string): boolean;
+    setThemeFont(id: string, className: string, family: string): boolean;
     toggleTheme(): void;
     selectTheme(id: string): boolean;
     setThemeColors(id: string, colors: string[]): boolean;
@@ -83,6 +94,6 @@ export interface ThemeStore {
     importThemeText(text: string): string[];
     documentFor(id: string): ThemeDocument;
 }
-export declare function applyThemeAppearance(root: HTMLElement | null, mode: ThemeMode, tokens: ThemeTokens): void;
+export declare function applyThemeAppearance(root: HTMLElement | null, mode: ThemeMode, tokens: ThemeTokens, fonts?: ThemeFontMap): void;
 export declare function formatThemeDiscussionBody(appName: string, doc: ThemeDocument): string;
 export declare function createThemeStore(options: ThemeStoreOptions): ThemeStore;

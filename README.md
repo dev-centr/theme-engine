@@ -1,6 +1,6 @@
 # @devcentr/theme-engine
 
-A theme is one scheme: light or dark. A file records the paint, and, when the theme is built from colors, the one or two input colors and the pattern that derives the rest.
+A theme is one scheme: light or dark. A file records the paint, and, when the theme is built from colors, the one or two input colors and the pattern that derives the rest. A theme can also map each type class (`font-sans`, `font-display`, `font-mono`) to a font-family stack. Light and dark stay independently selected; the active scheme paints that theme's colors and class fonts.
 
 Shared across DevCentr desktop and web applications (including [Rundock](https://github.com/dev-centr/rundock) and [Agent Rules Manager](https://github.com/dev-centr/rules-manager)).
 
@@ -19,11 +19,18 @@ pnpm add github:dev-centr/theme-engine
   "scheme": "dark",
   "recipe": { "pattern": "ground-accent", "colors": ["#16120f", "#d39a62"] },
   "authoredColors": ["#16120f", "#d39a62"],
-  "tokens": { "surface0": "25 12% 8%" }
+  "tokens": { "surface0": "25 12% 8%" },
+  "fonts": {
+    "font-sans": "system-ui, sans-serif",
+    "font-display": "system-ui, sans-serif",
+    "font-mono": "ui-monospace, monospace"
+  }
 }
 ```
 
 `tokens` are HSL triplets (`H S% L%`). A theme with no `recipe` is a fixed palette. A theme with a recipe uses the hand-tuned tokens while the colors match `authoredColors`. A different color re-derives the palette.
+
+`fonts` is optional. Keys are the CSS classes the apps already use. Values are `font-family` stacks. An app registers extra faces so any theme can pick them. `createThemeStore` keeps a separate class map for the selected light theme and the selected dark theme, and writes `--font-sans`, `--font-display`, and `--font-mono` for the scheme that is currently on screen.
 
 An older pair file (`rundockTheme` with `modes.light` and `modes.dark`) is read as two themes.
 
@@ -39,7 +46,7 @@ An older pair file (`rundockTheme` with `modes.light` and `modes.dark`) is read 
 | `dusk` | dark | tint | Cool near-neutral charcoal |
 | `pastels-light` | light | lilac, mint, blush | Soft pastel grounds |
 | `pastels-dark` | dark | lilac, mint, blush | The same pastels on a soft dark ground |
-| `rules-manager` | dark | ground, accent | Slate navy and teal from the original Rules Manager window |
+| `rules-manager` | dark | ground, accent | Slate navy and teal from the original Rules Manager window, with system UI and system mono fonts |
 
 Dusk is not brown. Leather is the brown one.
 
@@ -68,6 +75,12 @@ A kit binds its own names to those parts:
 * a W3C design-token document
 
 Patterns for new themes: neutral, tinted, monochrome, analogous, complementary, split complementary, triadic, and the two-color layouts ground-and-accent, split roles, trade, and duotone.
+
+The CSS converter also writes the theme's class font variables when `fonts` is set.
+
+## Changelog
+
+See [CHANGELOG.adoc](CHANGELOG.adoc).
 
 ## Development
 

@@ -1,3 +1,4 @@
+import { FONT_CSS_VARS } from "./fonts.js";
 import { TOKEN_CSS, type ThemeMode } from "./tokens.js";
 
 /**
@@ -65,7 +66,7 @@ export function applyBootThemeFromStorage(
     root.classList.toggle("dark", mode === "dark");
     root.style.colorScheme = mode;
     if (applied) {
-      for (const cssVar of Object.values(TOKEN_CSS)) {
+      for (const cssVar of [...Object.values(TOKEN_CSS), ...FONT_CSS_VARS]) {
         const value = applied[cssVar];
         if (typeof value === "string") root.style.setProperty(cssVar, value);
       }

@@ -11,9 +11,21 @@ import {
 } from "./document.js";
 import { DEFAULT_DARK_ID, DEFAULT_LIGHT_ID, PRESETS, presetById, type PresetTheme } from "./presets.js";
 import { recolorPrimary } from "./recipe.js";
+import {
+  FONT_CSS_VARS,
+  cleanFontFamily,
+  collectFontFaces,
+  fontCssVars,
+  isFontClassName,
+  mergeFonts,
+  sanitizeFontMap,
+  type FontClassName,
+  type FontFace,
+  type ThemeFontMap,
+} from "./fonts.js";
 import { cssSourceVars, TOKEN_CSS, TOKEN_KEYS, type ThemeMode, type ThemeTokens } from "./tokens.js";
 
-export const SOURCE_CSS_VARS = Object.values(TOKEN_CSS);
+export const SOURCE_CSS_VARS = [...Object.values(TOKEN_CSS), ...FONT_CSS_VARS];
 
 export interface StoredTheme extends ThemeDocument {
   id: string;
@@ -34,6 +46,8 @@ export interface ThemeSettingsState {
   inputs: Record<string, string[]>;
   /** Hand edits of individual tokens, layered on the derived paint. */
   tokenEdits: Record<string, Partial<ThemeTokens>>;
+  /** Per-theme class-to-font overrides. Light and dark themes keep separate maps. */
+  fontEdits: Record<string, ThemeFontMap>;
   /** Resolved source custom properties for boot scripts. */
   applied: { light: Record<string, string>; dark: Record<string, string> };
 }
@@ -73,6 +87,10 @@ export interface ThemeStoreOptions {
   matchMedia?: (query: string) => MediaQueryLike;
   documentRoot?: () => HTMLElement | null;
   onApply?: (mode: ThemeMode, tokens: ThemeTokens) => void;
+  /** App stacks used when a theme does not name a class font. */
+  defaultFonts?: ThemeFontMap;
+  /** Extra faces the app ships, such as a bundled Inter or JetBrains Mono. */
+  fonts?: FontFace[];
 }
 
 export interface ThemeStore {
@@ -90,6 +108,10 @@ export interface ThemeStore {
   themeInputColors(id: string): string[];
   hasInputOverride(id: string): boolean;
   hasTokenEdits(id: string): boolean;
+  themeFonts(id: string): Required<ThemeFontMap> | null;
+  registeredFonts(): FontFace[];
+  hasFontEdits(id: string): boolean;
+  setThemeFont(id: string, className: string, family: string): boolean;
   toggleTheme(): void;
   selectTheme(id: string): boolean;
   setThemeColors(id: string, colors: string[]): boolean;
@@ -145,6 +167,16 @@ function sanitizeInputs(value: unknown): Record<string, string[]> {
   for (const [id, colors] of Object.entries(value as Record<string, unknown>)) {
     const parsed = hexes(colors);
     if (parsed.length) out[id] = parsed;
+  }
+  return out;
+}
+
+function sanitizeFontEdits(value: unknown): Record<string, ThemeFontMap> {
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, ThemeFontMap> = {};
+  for (const [id, edits] of Object.entries(value as Record<string, unknown>)) {
+    const map = sanitizeFontMap(edits);
+    if (Object.keys(map).length) out[id] = map;
   }
   return out;
 }
@@ -232,6 +264,7 @@ function migrateV1(raw: Record<string, unknown>): ThemeSettingsState {
     custom,
     inputs,
     tokenEdits: {},
+    fontEdits: {},
     applied: { light: {}, dark: {} },
   };
 }
@@ -275,13 +308,20 @@ function toEntry(t: StoredTheme | PresetTheme, builtin: boolean): ThemeEntry {
   };
 }
 
-export function applyThemeAppearance(root: HTMLElement | null, mode: ThemeMode, tokens: ThemeTokens): void {
+export function applyThemeAppearance(
+  root: HTMLElement | null,
+  mode: ThemeMode,
+  tokens: ThemeTokens,
+  fonts?: ThemeFontMap,
+): void {
   if (!root) return;
   root.classList.add("theme-switching");
   root.classList.toggle("dark", mode === "dark");
   root.style.colorScheme = mode;
-  const map = cssSourceVars(tokens);
-  for (const name of SOURCE_CSS_VARS) root.style.setProperty(name, map[name]);
+  const map = { ...cssSourceVars(tokens), ...fontCssVars(fonts ?? {}) };
+  for (const name of SOURCE_CSS_VARS) {
+    if (typeof map[name] === "string") root.style.setProperty(name, map[name]);
+  }
   // Flush computed styles while transitions are suppressed so all elements switch in one frame.
   void root.offsetHeight;
   if (typeof requestAnimationFrame === "function") {
@@ -357,6 +397,7 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       custom: [],
       inputs: {},
       tokenEdits: {},
+      fontEdits: {},
       applied: { light: {}, dark: {} },
     });
     if (!storage) return blank();
@@ -379,6 +420,7 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
         custom,
         inputs: sanitizeInputs(raw.inputs),
         tokenEdits: sanitizeTokenEdits(raw.tokenEdits),
+        fontEdits: sanitizeFontEdits(raw.fontEdits),
         applied: { light: {}, dark: {} },
       };
     } catch {
@@ -391,6 +433,19 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
   let settingsNow: ThemeSettingsState = loadInitial();
   const listeners = new Set<(settings: ThemeSettingsState, system: ThemeMode) => void>();
   let started = false;
+
+  const authoredFonts = (doc: StoredTheme | PresetTheme): Required<ThemeFontMap> =>
+    mergeFonts(options.defaultFonts, doc.fonts);
+
+  const resolveFonts = (s: ThemeSettingsState, id: string): Required<ThemeFontMap> => {
+    const doc = byId(s.custom, id);
+    return mergeFonts(options.defaultFonts, doc?.fonts, s.fontEdits[id]);
+  };
+
+  const appliedFor = (s: ThemeSettingsState, id: string): Record<string, string> => ({
+    ...cssSourceVars(paint(s, id, fallbackLightId, fallbackDarkId)),
+    ...fontCssVars(resolveFonts(s, id)),
+  });
 
   const currentMode = (s: ThemeSettingsState = settingsNow, sys: ThemeMode = systemNow): ThemeMode => {
     if (s.mode && s.mode.system === sys) return s.mode.theme;
@@ -415,9 +470,10 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       custom: next.custom,
       inputs: next.inputs,
       tokenEdits: next.tokenEdits,
+      fontEdits: next.fontEdits ?? {},
       applied: {
-        light: cssSourceVars(paint(resolvedInput, lightId, fallbackLightId, fallbackDarkId)),
-        dark: cssSourceVars(paint(resolvedInput, darkId, fallbackLightId, fallbackDarkId)),
+        light: appliedFor(resolvedInput, lightId),
+        dark: appliedFor(resolvedInput, darkId),
       },
     };
     if (storage) {
@@ -430,7 +486,8 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       mode === "dark"
         ? paint(stored, darkId, fallbackLightId, fallbackDarkId)
         : paint(stored, lightId, fallbackLightId, fallbackDarkId);
-    applyThemeAppearance(rootGetter(), mode, tokens);
+    const fonts = resolveFonts(stored, mode === "dark" ? darkId : lightId);
+    applyThemeAppearance(rootGetter(), mode, tokens, fonts);
     options.onApply?.(mode, tokens);
     notify();
   };
@@ -482,6 +539,35 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
     },
     hasInputOverride: (id) => Boolean(settingsNow.inputs[id]),
     hasTokenEdits: (id) => Boolean(settingsNow.tokenEdits[id] && Object.keys(settingsNow.tokenEdits[id]).length),
+    themeFonts(id) {
+      if (!byId(settingsNow.custom, id)) return null;
+      return resolveFonts(settingsNow, id);
+    },
+    registeredFonts() {
+      return collectFontFaces(options.fonts, [
+        options.defaultFonts,
+        ...PRESETS.map((theme) => theme.fonts),
+        ...settingsNow.custom.map((theme) => theme.fonts),
+        ...Object.values(settingsNow.fontEdits),
+      ]);
+    },
+    hasFontEdits: (id) => Boolean(settingsNow.fontEdits[id] && Object.keys(settingsNow.fontEdits[id]).length),
+    setThemeFont(id, className, family) {
+      const s = settingsNow;
+      const doc = byId(s.custom, id);
+      if (!doc || !isFontClassName(className)) return false;
+      const cleaned = cleanFontFamily(family);
+      if (!cleaned) return false;
+      const authored = authoredFonts(doc)[className];
+      const edits = { ...(s.fontEdits[id] ?? {}) };
+      if (cleaned === authored) delete edits[className as FontClassName];
+      else edits[className as FontClassName] = cleaned;
+      const fontEdits = { ...s.fontEdits };
+      if (Object.keys(edits).length) fontEdits[id] = edits;
+      else delete fontEdits[id];
+      commit({ ...s, fontEdits });
+      return true;
+    },
     toggleTheme() {
       const s = settingsNow;
       const sys = systemNow;
@@ -535,17 +621,21 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       const s = settingsNow;
       const inputs = { ...s.inputs };
       const tokenEdits = { ...s.tokenEdits };
+      const fontEdits = { ...s.fontEdits };
       delete inputs[id];
       delete tokenEdits[id];
-      commit({ ...s, inputs, tokenEdits });
+      delete fontEdits[id];
+      commit({ ...s, inputs, tokenEdits, fontEdits });
     },
     clearThemeColors(id) {
       const s = settingsNow;
       const inputs = { ...s.inputs };
       const tokenEdits = { ...s.tokenEdits };
+      const fontEdits = { ...s.fontEdits };
       delete inputs[id];
       delete tokenEdits[id];
-      commit({ ...s, inputs, tokenEdits });
+      delete fontEdits[id];
+      commit({ ...s, inputs, tokenEdits, fontEdits });
     },
     saveCustomTheme(doc) {
       const s = settingsNow;
@@ -553,17 +643,27 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       const existing = s.custom.find((t) => t.scheme === doc.scheme && t.name.toLowerCase() === name.toLowerCase());
       const taken = [...PRESETS.map((t) => t.id), ...s.custom.map((t) => t.id)];
       const id = existing?.id ?? uniqueThemeId(name, doc.scheme, taken);
-      const stored: StoredTheme = { ...doc, id, name, blurb: doc.blurb || "Saved on this computer." };
-      const custom = existing ? s.custom.map((t) => (t.id === id ? stored : t)) : [...s.custom, stored];
       const inputs = { ...s.inputs };
       const tokenEdits = { ...s.tokenEdits };
+      const fontEdits = { ...s.fontEdits };
       delete inputs[id];
       delete tokenEdits[id];
+      delete fontEdits[id];
+      const fonts = sanitizeFontMap(doc.fonts);
+      const stored: StoredTheme = {
+        ...doc,
+        id,
+        name,
+        blurb: doc.blurb || "Saved on this computer.",
+        fonts: Object.keys(fonts).length ? fonts : undefined,
+      };
+      const custom = existing ? s.custom.map((t) => (t.id === id ? stored : t)) : [...s.custom, stored];
       commit({
         ...s,
         custom,
         inputs,
         tokenEdits,
+        fontEdits,
         lightId: doc.scheme === "light" ? id : s.lightId,
         darkId: doc.scheme === "dark" ? id : s.darkId,
       });
@@ -574,13 +674,16 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       if (!s.custom.some((t) => t.id === id)) return;
       const inputs = { ...s.inputs };
       const tokenEdits = { ...s.tokenEdits };
+      const fontEdits = { ...s.fontEdits };
       delete inputs[id];
       delete tokenEdits[id];
+      delete fontEdits[id];
       commit({
         ...s,
         custom: s.custom.filter((t) => t.id !== id),
         inputs,
         tokenEdits,
+        fontEdits,
         lightId: s.lightId === id ? fallbackLightId : s.lightId,
         darkId: s.darkId === id ? fallbackDarkId : s.darkId,
       });
@@ -602,6 +705,7 @@ export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
       }
       const edits = s.tokenEdits[id];
       if (edits) out = { ...out, tokens: { ...out.tokens, ...edits } };
+      out = { ...out, fonts: resolveFonts(s, id) };
       return out;
     },
   };
