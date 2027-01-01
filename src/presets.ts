@@ -283,6 +283,47 @@ const PASTELS_LIGHT: ThemeTokens = {
   destructiveForeground: "270 40% 98%",
 };
 
+/**
+ * Rules Manager. The original tray window: slate navy ground, inset near-black
+ * output, and teal buttons. Dark only, matching that app.
+ */
+const RULES_MANAGER: ThemeTokens = {
+  surface0: "222.2 47.4% 11.2%",
+  surface1: "217.2 32.6% 17.5%",
+  surface2: "228.6 84% 4.9%",
+  surface3: "215.3 25% 26.7%",
+  borderSubtle: "215.3 25% 26.7%",
+  borderStrong: "215.4 16.3% 46.9%",
+  toolbar1: "217.2 32.6% 17.5%",
+  toolbar1Border: "215.3 25% 26.7%",
+  toolbar2: "175.9 60.8% 19%",
+  toolbar2Border: "173.4 80.4% 40%",
+  toolbar2Accent: "151.8 81% 95.9%",
+  toolbar3: "217.2 32.6% 17.5%",
+  toolbar3Border: "215.3 25% 26.7%",
+  toolbar3Accent: "170.6 76.9% 64.3%",
+  textPrimary: "214.3 31.8% 91.4%",
+  textMuted: "215 20.2% 65.1%",
+  copper: "175.9 60.8% 19%",
+  copperInk: "151.8 81% 95.9%",
+  link: "172.5 66% 50.4%",
+  linkHover: "170.6 76.9% 64.3%",
+  shadowColor: "228.6 84% 4.9%",
+  statusRunning: "172.5 66% 50.4%",
+  statusPaused: "198.4 93.2% 59.6%",
+  statusStopped: "215 20.2% 65.1%",
+  statusPush: "43.3 96.4% 56.3%",
+  statusError: "0 90.6% 70.8%",
+  kindServer: "173.4 80.4% 40%",
+  kindFolder: "172.5 66% 50.4%",
+  kindGui: "199.4 95.5% 73.9%",
+  kindRun: "45.9 96.7% 64.5%",
+  terminal: "228.6 84% 4.9%",
+  terminalForeground: "214.3 31.8% 91.4%",
+  terminalMuted: "215 20.2% 65.1%",
+  destructiveForeground: "222.2 47.4% 11.2%",
+};
+
 /** Pastels dark. The same lilac, mint, and blush, lifted only enough to stay soft. */
 const PASTELS_DARK: ThemeTokens = {
   surface0: "262 22% 13%",
@@ -391,6 +432,16 @@ export const PRESETS: PresetTheme[] = [
     "pastel-trio",
     [hexOf(PASTELS_DARK.surface0), hexOf(PASTELS_DARK.toolbar2), hexOf(PASTELS_DARK.toolbar3)],
     ["Lilac", "Mint", "Blush"],
+  ),
+  tuned(
+    "rules-manager",
+    "Rules Manager",
+    "dark",
+    "Slate navy ground with teal buttons, from the original Rules Manager window.",
+    RULES_MANAGER,
+    "ground-accent",
+    [hexOf(RULES_MANAGER.surface0), "#14b8a6"],
+    ["Ground", "Accent"],
   ),
 ];
 

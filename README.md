@@ -39,6 +39,7 @@ An older pair file (`rundockTheme` with `modes.light` and `modes.dark`) is read 
 | `dusk` | dark | tint | Cool near-neutral charcoal |
 | `pastels-light` | light | lilac, mint, blush | Soft pastel grounds |
 | `pastels-dark` | dark | lilac, mint, blush | The same pastels on a soft dark ground |
+| `rules-manager` | dark | ground, accent | Slate navy and teal from the original Rules Manager window |
 
 Dusk is not brown. Leather is the brown one.
 

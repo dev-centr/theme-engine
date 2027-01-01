@@ -1,6 +1,12 @@
 = Changelog
 :toc:
 
+== 2027-01-01
+
+=== Rules Manager theme
+
+* Added the dark slate-and-teal palette from the original Rules Manager window as the `rules-manager` preset.
+
 == 0.1.0 — 2026-12-16
 
 * Extracted `@devcentr/theme-engine` from `dev-centr/rundock` into its own standalone repository (`dev-centr/theme-engine`).
