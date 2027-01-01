@@ -5,6 +5,9 @@ import { recolorPrimary } from "./recipe.js";
 import { FONT_CSS_VARS, cleanFontFamily, collectFontFaces, fontCssVars, isFontClassName, mergeFonts, sanitizeFontMap, } from "./fonts.js";
 import { cssSourceVars, TOKEN_CSS, TOKEN_KEYS } from "./tokens.js";
 export const SOURCE_CSS_VARS = [...Object.values(TOKEN_CSS), ...FONT_CSS_VARS];
+const THEME_SWITCH_STYLE_ID = "theme-engine-theme-switching";
+const THEME_SWITCH_CSS = ":root.theme-switching,:root.theme-switching *,:root.theme-switching *::before,:root.theme-switching *::after{transition:none!important;transition-duration:0s!important;transition-delay:0s!important}";
+let themeSwitchGeneration = 0;
 function asMode(value) {
     return value === "light" || value === "dark" ? value : null;
 }
@@ -194,24 +197,55 @@ function toEntry(t, builtin) {
         labels: inputLabels(t),
     };
 }
+function ensureThemeSwitchStyle(root) {
+    const doc = root.ownerDocument;
+    if (!doc?.head || doc.getElementById(THEME_SWITCH_STYLE_ID))
+        return;
+    const style = doc.createElement("style");
+    style.id = THEME_SWITCH_STYLE_ID;
+    style.textContent = THEME_SWITCH_CSS;
+    doc.head.appendChild(style);
+}
+function releaseThemeSwitch(root, generation) {
+    if (generation !== themeSwitchGeneration)
+        return;
+    root.classList.remove("theme-switching");
+}
 export function applyThemeAppearance(root, mode, tokens, fonts) {
     if (!root)
         return;
+    ensureThemeSwitchStyle(root);
+    const generation = ++themeSwitchGeneration;
     root.classList.add("theme-switching");
     root.classList.toggle("dark", mode === "dark");
     root.style.colorScheme = mode;
+    if (root.ownerDocument?.body)
+        root.ownerDocument.body.style.colorScheme = mode;
     const map = { ...cssSourceVars(tokens), ...fontCssVars(fonts ?? {}) };
     for (const name of SOURCE_CSS_VARS) {
         if (typeof map[name] === "string")
             root.style.setProperty(name, map[name]);
     }
-    // Flush computed styles while transitions are suppressed so all elements switch in one frame.
+    // Hold transitions off until the framework flush and the next paint have both landed.
     void root.offsetHeight;
-    if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => root.classList.remove("theme-switching"));
+    scheduleThemeSwitchRelease(root, generation);
+}
+function scheduleThemeSwitchRelease(root, generation) {
+    const finish = () => releaseThemeSwitch(root, generation);
+    if (typeof queueMicrotask === "function" && typeof requestAnimationFrame === "function") {
+        queueMicrotask(() => {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(finish);
+            });
+        });
+    }
+    else if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+            requestAnimationFrame(finish);
+        });
     }
     else {
-        root.classList.remove("theme-switching");
+        finish();
     }
 }
 export function formatThemeDiscussionBody(appName, doc) {
@@ -364,6 +398,11 @@ export function createThemeStore(options) {
         applyThemeAppearance(rootGetter(), mode, tokens, fonts);
         options.onApply?.(mode, tokens);
         notify();
+        const root = rootGetter();
+        if (root) {
+            root.classList.add("theme-switching");
+            scheduleThemeSwitchRelease(root, themeSwitchGeneration);
+        }
     };
     const onMediaChange = () => {
         systemNow = systemFromMedia();

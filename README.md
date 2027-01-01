@@ -32,6 +32,8 @@ pnpm add github:dev-centr/theme-engine
 
 `fonts` is optional. Keys are the CSS classes the apps already use. Values are `font-family` stacks. An app registers extra faces so any theme can pick them. `createThemeStore` keeps a separate class map for the selected light theme and the selected dark theme, and writes `--font-sans`, `--font-display`, and `--font-mono` for the scheme that is currently on screen.
 
+A scheme change adds `theme-switching` on the root and holds CSS transitions off until the new colors have painted, so controls and fields update together.
+
 An older pair file (`rundockTheme` with `modes.light` and `modes.dark`) is read as two themes.
 
 ## Presets

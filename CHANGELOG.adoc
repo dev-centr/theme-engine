@@ -3,6 +3,10 @@
 
 == 2027-01-01
 
+=== Instant scheme switch
+
+* Light and dark changes suppress CSS transitions until the new paint has landed, so every surface updates together.
+
 === Theme class fonts
 
 * A theme can map `font-sans`, `font-display`, and `font-mono` to font-family stacks.

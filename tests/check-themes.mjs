@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   COMPONENT_SPECS,
   CONVERT_TARGETS,
@@ -379,6 +380,11 @@ if (fontCssVars({ "font-display": "Georgia, serif" })["--font-display"] !== "Geo
   failed++;
 }
 fontStore.dispose();
+const storeSource = readFileSync(new URL("../dist/store.js", import.meta.url), "utf8");
+if (!storeSource.includes("theme-switching") || !storeSource.includes("transition:none!important")) {
+  console.error("scheme switch does not suppress transitions until paint");
+  failed++;
+}
 
 if (failed) {
   console.error(`${failed} theme checks failed`);
